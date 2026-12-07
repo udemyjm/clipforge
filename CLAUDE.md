@@ -1,0 +1,16 @@
+# clipforge
+
+Générateur de vidéos IA. Next.js (App Router, TypeScript strict) + Tailwind v4 + Supabase + Vercel Hobby.
+
+## Règles
+- `SUPABASE_SERVICE_ROLE_KEY` et `HF_TOKEN` : serveur uniquement. Jamais de préfixe `NEXT_PUBLIC_`, jamais commitées, jamais dans le chat.
+- Pas de librairie UI lourde. Tailwind uniquement.
+- Providers vidéo dans `lib/providers/` (interface `VideoProvider`, erreurs typées `QuotaExceededError` / `ProviderError`). Un seul provider pour l'instant (Hugging Face), pas de fallback.
+- Génération asynchrone : `POST /api/generate` insère un job `queued`, puis `after()` fait le travail (maxDuration 300). Polling côté client toutes les 5 s. Pas de Realtime, pas de cron.
+- Les mises à jour de `video_jobs` (status, video_path, error) passent par le client service role côté serveur : aucune policy UPDATE pour les utilisateurs.
+- Types DB dans `lib/database.types.ts` (générés via MCP Supabase après chaque migration).
+- Migrations SQL versionnées dans `supabase/migrations/`.
+
+## Workflow
+Une étape à la fois. `npm run typecheck` et `npm run build` avant de passer à la suivante.
+Test du provider seul : `npm run test:generate -- "prompt" 2`.
