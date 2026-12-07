@@ -53,7 +53,11 @@ export class HuggingFaceProvider implements VideoProvider {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
-      const client = await Client.connect(spaceId, { token: token as `hf_${string}` });
+      // Le nom de l'option dépend de la version de @gradio/client : `hf_token` (1.x) ou `token`.
+      // Passée via une variable pour ne pas être bloquée par le contrôle des propriétés en trop.
+      const hfToken = token as `hf_${string}`;
+      const options = { hf_token: hfToken, token: hfToken };
+      const client = await Client.connect(spaceId, options);
 
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(
