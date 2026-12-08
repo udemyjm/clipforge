@@ -16,6 +16,16 @@ type ApiShape = {
   named_endpoints?: Record<string, { parameters?: { parameter_name?: string }[] }>;
 };
 
+// Messages émis par client.submit() : état de la file puis résultat.
+type GradioMessage = {
+  type?: string;
+  data?: unknown;
+  stage?: string;
+  position?: number;
+  message?: string;
+};
+type SubmitJob = AsyncIterable<GradioMessage> & { cancel?: () => unknown };
+
 function toMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === "string") return err;
@@ -51,6 +61,22 @@ function toProviderError(err: unknown): ProviderError {
   return new ProviderError(message, PROVIDER, { cause: err });
 }
 
+/** Réglages optionnels (JSON) fusionnés aux paramètres du Space, ex. {"width":832,"height":512}. */
+function extraParams(): Record<string, unknown> {
+  const raw = process.env.HF_EXTRA_PARAMS;
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* ignoré ci-dessous */
+  }
+  console.warn("[huggingface] HF_EXTRA_PARAMS n'est pas un objet JSON valide, ignoré");
+  return {};
+}
+
 /** Wan attend 4k + 1 images. */
 function framesFor(durationS: number) {
   return 4 * Math.round((durationS * FRAMES_FPS) / 4) + 1;
@@ -60,7 +86,12 @@ function framesFor(durationS: number) {
  * Lit l'API du Space pour trouver l'endpoint de génération et nommer les paramètres.
  * Les paramètres non renseignés gardent leurs valeurs par défaut (image optionnelle, steps, seed…).
  */
-function buildCall(info: ApiShape | undefined, prompt: string, durationS: number) {
+function buildCall(
+  info: ApiShape | undefined,
+  prompt: string,
+  durationS: number,
+  extras: Record<string, unknown>,
+) {
   const candidates = Object.entries(info?.named_endpoints ?? {})
     .map(([name, endpoint]) => ({
       name,
@@ -74,6 +105,7 @@ function buildCall(info: ApiShape | undefined, prompt: string, durationS: number
       prompt,
       duration_seconds: durationS,
       randomize_seed: true,
+      ...extras,
     };
     return { endpoint: FALLBACK_ENDPOINT, payload };
   }
@@ -84,6 +116,10 @@ function buildCall(info: ApiShape | undefined, prompt: string, durationS: number
     else if (/duration/i.test(name)) payload[name] = durationS;
     else if (/^(num_)?frames?$/i.test(name)) payload[name] = framesFor(durationS);
     else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
+  }
+  // Les réglages ne s'appliquent que s'ils correspondent à un paramètre de l'endpoint.
+  for (const [key, value] of Object.entries(extras)) {
+    if (chosen.params.includes(key)) payload[key] = value;
   }
   return { endpoint: chosen.name, payload };
 }
@@ -126,21 +162,59 @@ export class HuggingFaceProvider implements VideoProvider {
         console.warn("[huggingface] description de l'API illisible, repli sur l'endpoint par défaut :", toMessage(err));
       }
 
-      const { endpoint, payload } = buildCall(info, prompt, duration);
-      console.log(`[huggingface] ${spaceId} ${endpoint} paramètres :`, Object.keys(payload).join(", "));
+      const { endpoint, payload } = buildCall(info, prompt, duration, extraParams());
+      console.log(
+        `[huggingface] ${spaceId} ${endpoint} paramètres :`,
+        Object.entries(payload)
+          .map(([k, v]) => (k === "prompt" ? k : `${k}=${String(v)}`))
+          .join(", "),
+      );
+
+      const job = client.submit(endpoint, payload) as unknown as SubmitJob;
+      const startedAt = Date.now();
+      let lastKey = "";
+
+      const consume = (async (): Promise<unknown[]> => {
+        for await (const msg of job) {
+          if (msg.type === "status") {
+            const key = `${msg.stage ?? ""}:${msg.position ?? ""}`;
+            if (key !== lastKey) {
+              lastKey = key;
+              const elapsed = Math.round((Date.now() - startedAt) / 1000);
+              const position = msg.position !== undefined ? ` (position ${msg.position} dans la file)` : "";
+              console.log(`[huggingface] état « ${msg.stage ?? "?"} » après ${elapsed} s${position}`);
+            }
+            if (msg.stage === "error") {
+              throw new Error(msg.message || "Erreur renvoyée par le Space");
+            }
+          } else if (msg.type === "data" && Array.isArray(msg.data)) {
+            return msg.data as unknown[];
+          }
+        }
+        throw new ProviderError("Le Space n'a renvoyé aucune vidéo", PROVIDER);
+      })();
 
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new ProviderError("Délai dépassé côté Hugging Face", PROVIDER)),
-          TIMEOUT_MS,
-        );
+        timer = setTimeout(() => {
+          // Annule le calcul côté Space pour ne pas consommer le quota GPU inutilement.
+          try {
+            void Promise.resolve(job.cancel?.()).catch(() => undefined);
+          } catch {
+            /* ignore */
+          }
+          reject(
+            new ProviderError(
+              "Délai dépassé côté Hugging Face (file d'attente ou génération trop longue)",
+              PROVIDER,
+            ),
+          );
+        }, TIMEOUT_MS);
       });
 
-      const result = await Promise.race([client.predict(endpoint, payload), timeout]);
+      const data = await Promise.race([consume, timeout]);
 
-      const data = (result as { data?: unknown[] }).data;
       let videoUrl: string | undefined;
-      for (const item of Array.isArray(data) ? data : []) {
+      for (const item of data) {
         videoUrl = extractUrl(item);
         if (videoUrl) break;
       }
