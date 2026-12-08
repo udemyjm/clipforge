@@ -17,3 +17,6 @@ Test du provider seul : `npm run test:generate -- "prompt" 2`.
 
 ## Auth
 Email + mot de passe (Supabase). La confirmation d'email passe par le template par défaut, non éditable sans SMTP personnalisé. Pas de magic link ni de code par email : les scanners de messagerie consomment les liens à usage unique.
+
+## Space Hugging Face
+`HF_SPACE_ID` est interchangeable : `lib/providers/huggingface.ts` lit l'API du Space (`view_api`) pour trouver l'endpoint et nommer `prompt` / durée ou nombre d'images. Les Spaces gratuits tombent ou se mettent en pause : vérifier qu'il affiche "Running" avant de le configurer, puis redéployer (une variable Vercel modifiée ne s'applique qu'au déploiement suivant).
