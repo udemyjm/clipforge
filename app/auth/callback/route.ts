@@ -15,6 +15,13 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) return NextResponse.redirect(`${origin}${next}`);
+    console.error("[auth/callback] échange du code impossible :", error.message);
+  } else {
+    console.error("[auth/callback] aucun code reçu", {
+      error: searchParams.get("error"),
+      error_code: searchParams.get("error_code"),
+      description: searchParams.get("error_description"),
+    });
   }
 
   return NextResponse.redirect(`${origin}/login?error=auth`);
