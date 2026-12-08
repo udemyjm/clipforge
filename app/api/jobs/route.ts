@@ -21,7 +21,10 @@ export async function GET() {
     .select("id, user_id, prompt, duration_s, status, video_path, error, created_at")
     .order("created_at", { ascending: false })
     .limit(50);
-  if (error) return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
+  if (error) {
+    console.error("[api/jobs] lecture des jobs impossible :", error.message);
+    return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
+  }
 
   const now = Date.now();
 

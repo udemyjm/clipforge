@@ -43,6 +43,7 @@ export async function POST(request: Request) {
     .eq("user_id", user.id)
     .gte("created_at", startOfDay.toISOString());
   if (countError) {
+    console.error("[api/generate] comptage des jobs impossible :", countError.message);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
   }
   if ((count ?? 0) >= DAILY_LIMIT) {
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
     .select("id, user_id, prompt, duration_s, status, video_path, error, created_at")
     .single();
   if (insertError || !job) {
+    if (insertError) console.error("[api/generate] insertion du job impossible :", insertError.message);
     const limited = insertError?.message.includes("daily_limit_reached");
     return NextResponse.json(
       { error: limited ? "Limite journalière atteinte." : "Création du job impossible" },
