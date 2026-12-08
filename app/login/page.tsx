@@ -4,7 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
-type Step = "email" | "code";
+type Mode = "signin" | "signup";
 
 const inputClass =
   "rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-white placeholder:text-zinc-500 focus:border-violet-500 focus:outline-none";
@@ -13,102 +13,76 @@ const primaryButtonClass =
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  const [step, setStep] = useState<Step>("email");
+  const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
     searchParams.get("error")
-      ? "Ce lien a déjà été utilisé ou a expiré (certaines messageries l'ouvrent automatiquement). Demande un nouveau code."
+      ? "Ce lien a déjà été utilisé ou a expiré. Si tu as déjà confirmé ton email, connecte-toi avec ton mot de passe."
       : null,
   );
 
-  async function sendCode(e: React.FormEvent<HTMLFormElement>) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
-    setMessage(null);
+    setError(null);
+    setNotice(null);
 
     const supabase = createClient();
-    const { error } = await supabase.auth.signInWithOtp({
+
+    if (mode === "signin") {
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (signInError) {
+        setBusy(false);
+        if (signInError.code === "email_not_confirmed") {
+          setError("Email pas encore confirmé. Ouvre le lien reçu à l'inscription.");
+        } else if (signInError.code === "invalid_credentials") {
+          setError("Email ou mot de passe incorrect.");
+        } else {
+          setError(signInError.message);
+        }
+        return;
+      }
+      // Navigation complète : le middleware et les Server Components lisent les cookies de session.
+      window.location.assign("/studio");
+      return;
+    }
+
+    const { data, error: signUpError } = await supabase.auth.signUp({
       email: email.trim(),
-      // Repli si le template d'email contient encore le lien : il reste utilisable.
+      password,
       options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/studio` },
     });
     setBusy(false);
 
-    if (error) {
-      setMessage(
-        error.status === 429
+    if (signUpError) {
+      setError(
+        signUpError.status === 429
           ? "Trop de demandes d'email. Patiente un peu avant de réessayer."
-          : error.message,
+          : signUpError.message,
       );
       return;
     }
-    setCode("");
-    setStep("code");
-  }
-
-  async function verifyCode(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setBusy(true);
-    setMessage(null);
-
-    const supabase = createClient();
-    const { error } = await supabase.auth.verifyOtp({
-      email: email.trim(),
-      token: code.trim(),
-      type: "email",
-    });
-
-    if (error) {
-      setBusy(false);
-      setMessage("Code invalide ou expiré. Vérifie-le, ou demande un nouveau code.");
+    if (data.session) {
+      window.location.assign("/studio");
       return;
     }
-    // Navigation complète : le middleware et les Server Components lisent les cookies de session.
-    window.location.assign("/studio");
-  }
-
-  if (step === "code") {
-    return (
-      <form onSubmit={verifyCode} className="flex flex-col gap-3">
-        <p className="text-sm text-zinc-300">
-          Un code a été envoyé à <span className="font-medium text-white">{email}</span>. Saisis-le
-          ci-dessous.
-        </p>
-        <input
-          type="text"
-          required
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="[0-9]*"
-          minLength={6}
-          maxLength={10}
-          placeholder="Code reçu par email"
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-          className={`${inputClass} text-center text-lg tracking-[0.3em]`}
-        />
-        <button type="submit" disabled={busy || code.length < 6} className={primaryButtonClass}>
-          {busy ? "Vérification…" : "Valider le code"}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setStep("email");
-            setMessage(null);
-          }}
-          className="text-sm text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
-        >
-          Changer d&apos;email ou renvoyer un code
-        </button>
-        {message && <p className="text-sm text-red-400">{message}</p>}
-      </form>
+    setPassword("");
+    setMode("signin");
+    setNotice(
+      "Compte créé. Ouvre l'email de confirmation, puis reviens te connecter ici. Si l'email indique que le lien est déjà utilisé, c'est bon : connecte-toi directement.",
     );
   }
 
+  const isSignin = mode === "signin";
+
   return (
-    <form onSubmit={sendCode} className="flex flex-col gap-3">
+    <form onSubmit={onSubmit} className="flex flex-col gap-3">
       <input
         type="email"
         required
@@ -118,10 +92,32 @@ function LoginForm() {
         onChange={(e) => setEmail(e.target.value)}
         className={inputClass}
       />
+      <input
+        type="password"
+        required
+        minLength={8}
+        autoComplete={isSignin ? "current-password" : "new-password"}
+        placeholder={isSignin ? "Mot de passe" : "Mot de passe (8 caractères minimum)"}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        className={inputClass}
+      />
       <button type="submit" disabled={busy} className={primaryButtonClass}>
-        {busy ? "Envoi…" : "Recevoir un code de connexion"}
+        {busy ? "Patiente…" : isSignin ? "Se connecter" : "Créer mon compte"}
       </button>
-      {message && <p className="text-sm text-red-400">{message}</p>}
+      <button
+        type="button"
+        onClick={() => {
+          setMode(isSignin ? "signup" : "signin");
+          setError(null);
+          setNotice(null);
+        }}
+        className="text-sm text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
+      >
+        {isSignin ? "Pas de compte ? Créer un compte" : "Déjà un compte ? Se connecter"}
+      </button>
+      {notice && <p className="text-sm text-emerald-400">{notice}</p>}
+      {error && <p className="text-sm text-red-400">{error}</p>}
     </form>
   );
 }
@@ -131,7 +127,7 @@ export default function LoginPage() {
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-6 px-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Connexion</h1>
-        <p className="mt-1 text-sm text-zinc-400">Un code par email, pas de mot de passe.</p>
+        <p className="mt-1 text-sm text-zinc-400">Email et mot de passe.</p>
       </div>
       <Suspense>
         <LoginForm />

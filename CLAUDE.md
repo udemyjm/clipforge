@@ -14,3 +14,6 @@ Générateur de vidéos IA. Next.js (App Router, TypeScript strict) + Tailwind v
 ## Workflow
 Une étape à la fois. `npm run typecheck` et `npm run build` avant de passer à la suivante.
 Test du provider seul : `npm run test:generate -- "prompt" 2`.
+
+## Auth
+Email + mot de passe (Supabase). La confirmation d'email passe par le template par défaut, non éditable sans SMTP personnalisé. Pas de magic link ni de code par email : les scanners de messagerie consomment les liens à usage unique.
