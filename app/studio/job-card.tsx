@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Job, JobStatus } from "@/lib/types";
+import { cssAspect } from "@/lib/formats";
 
 const STATUS: Record<JobStatus, { label: string; className: string }> = {
   queued: { label: "En file", className: "bg-zinc-800 text-zinc-300" },
@@ -63,11 +64,15 @@ export default function JobCard({
           controls
           playsInline
           preload="metadata"
-          className="aspect-video w-full bg-black"
+          style={{ aspectRatio: cssAspect(job.aspect) }}
+          className="max-h-[28rem] w-full bg-black object-contain"
         />
       )}
       {active && (
-        <div className="flex aspect-video w-full items-center justify-center bg-zinc-900">
+        <div
+          style={{ aspectRatio: cssAspect(job.aspect) }}
+          className="flex max-h-[28rem] w-full items-center justify-center bg-zinc-900"
+        >
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-zinc-700 border-t-violet-400" />
         </div>
       )}
@@ -78,7 +83,7 @@ export default function JobCard({
             {status.label}
           </span>
           <span className="text-xs text-zinc-500">
-            {job.duration_s} s · {new Date(job.created_at).toLocaleString("fr-FR")}
+            {job.aspect} · {job.duration_s} s · {new Date(job.created_at).toLocaleString("fr-FR")}
           </span>
         </div>
 

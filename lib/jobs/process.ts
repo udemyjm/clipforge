@@ -1,8 +1,13 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ASPECT_KEYS, DEFAULT_ASPECT, type Aspect } from "@/lib/formats";
 import { generateVideo, ProviderError, QuotaExceededError } from "@/lib/providers";
 
-type JobInput = { id: string; user_id: string; prompt: string; duration_s: number };
+type JobInput = { id: string; user_id: string; prompt: string; duration_s: number; aspect: string };
+
+function toAspect(value: string): Aspect {
+  return (ASPECT_KEYS as string[]).includes(value) ? (value as Aspect) : DEFAULT_ASPECT;
+}
 
 function userMessage(err: unknown): string {
   if (err instanceof QuotaExceededError) {
@@ -19,7 +24,7 @@ export async function processJob(job: JobInput) {
   try {
     await admin.from("video_jobs").update({ status: "processing" }).eq("id", job.id);
 
-    const { videoUrl } = await generateVideo(job.prompt, job.duration_s);
+    const { videoUrl } = await generateVideo(job.prompt, job.duration_s, toAspect(job.aspect));
 
     // Ne jamais envoyer le token hors de Hugging Face.
     const headers: Record<string, string> = {};

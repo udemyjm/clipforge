@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { Job } from "@/lib/types";
+import { ASPECTS, ASPECT_KEYS, DEFAULT_ASPECT, DURATIONS, type Aspect } from "@/lib/formats";
 import JobCard from "./job-card";
 
-const DURATIONS = [2, 3, 5] as const;
 const MAX_PROMPT = 500;
 const POLL_MS = 5000;
 
@@ -13,6 +13,7 @@ export default function StudioClient() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [duration, setDuration] = useState<number>(3);
+  const [aspect, setAspect] = useState<Aspect>(DEFAULT_ASPECT);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -48,7 +49,7 @@ export default function StudioClient() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, durationS: duration }),
+        body: JSON.stringify({ prompt, durationS: duration, aspect }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -112,6 +113,23 @@ export default function StudioClient() {
               {DURATIONS.map((d) => (
                 <option key={d} value={d}>
                   {d} secondes
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:w-48">
+            <label htmlFor="aspect" className="mb-1.5 block text-sm font-medium text-zinc-300">
+              Format
+            </label>
+            <select
+              id="aspect"
+              value={aspect}
+              onChange={(e) => setAspect(e.target.value as Aspect)}
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm text-white focus:border-violet-500 focus:outline-none"
+            >
+              {ASPECT_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {ASPECTS[k].label}
                 </option>
               ))}
             </select>

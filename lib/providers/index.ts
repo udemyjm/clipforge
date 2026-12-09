@@ -1,5 +1,6 @@
 import { HuggingFaceProvider } from "./huggingface";
 import type { VideoProvider } from "./types";
+import type { Aspect } from "../formats";
 
 export { ProviderError, QuotaExceededError } from "./errors";
 export type { VideoProvider } from "./types";
@@ -10,6 +11,6 @@ export function getProvider(): VideoProvider {
   return new HuggingFaceProvider();
 }
 
-export function generateVideo(prompt: string, durationS: number) {
-  return getProvider().generate(prompt, durationS);
+export function generateVideo(prompt: string, durationS: number, aspect?: Aspect) {
+  return getProvider().generate(prompt, durationS, aspect);
 }

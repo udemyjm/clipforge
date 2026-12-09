@@ -18,7 +18,7 @@ export async function GET() {
 
   const { data, error } = await supabase
     .from("video_jobs")
-    .select("id, user_id, prompt, duration_s, status, video_path, error, created_at")
+    .select("id, user_id, prompt, duration_s, aspect, status, video_path, error, created_at")
     .order("created_at", { ascending: false })
     .limit(50);
   if (error) {

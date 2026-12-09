@@ -1,10 +1,10 @@
 import { Client } from "@gradio/client";
 import { ProviderError, QuotaExceededError } from "./errors";
 import type { VideoProvider } from "./types";
+import { ASPECTS, DEFAULT_ASPECT, MAX_DURATION_S, type Aspect } from "../formats";
 
 const PROVIDER = "huggingface";
 const MIN_DURATION_S = 0.5;
-const MAX_DURATION_S = 5;
 // Doit rester sous maxDuration (300 s) de la route /api/generate.
 const TIMEOUT_MS = 270_000;
 // Utilisé seulement si le Space attend un nombre d'images plutôt qu'une durée (Wan 2.2 TI2V-5B : 24 fps).
@@ -91,6 +91,7 @@ function buildCall(
   prompt: string,
   durationS: number,
   extras: Record<string, unknown>,
+  size: { width: number; height: number },
 ) {
   const candidates = Object.entries(info?.named_endpoints ?? {})
     .map(([name, endpoint]) => ({
@@ -105,6 +106,8 @@ function buildCall(
       prompt,
       duration_seconds: durationS,
       randomize_seed: true,
+      width: size.width,
+      height: size.height,
       ...extras,
     };
     return { endpoint: FALLBACK_ENDPOINT, payload };
@@ -120,6 +123,11 @@ function buildCall(
   // Les réglages ne s'appliquent que s'ils correspondent à un paramètre de l'endpoint.
   for (const [key, value] of Object.entries(extras)) {
     if (chosen.params.includes(key)) payload[key] = value;
+  }
+  // Le format choisi par l'utilisateur prime sur HF_EXTRA_PARAMS (height_ui / width_ui, height / width…).
+  for (const name of chosen.params) {
+    if (/^height/i.test(name)) payload[name] = size.height;
+    else if (/^width/i.test(name)) payload[name] = size.width;
   }
   return { endpoint: chosen.name, payload };
 }
@@ -137,7 +145,7 @@ function extractUrl(value: unknown): string | undefined {
 export class HuggingFaceProvider implements VideoProvider {
   readonly name = PROVIDER;
 
-  async generate(prompt: string, durationS: number): Promise<{ videoUrl: string }> {
+  async generate(prompt: string, durationS: number, aspect: Aspect = DEFAULT_ASPECT): Promise<{ videoUrl: string }> {
     const spaceId = process.env.HF_SPACE_ID;
     const token = process.env.HF_TOKEN;
     if (!spaceId || !token) {
@@ -162,7 +170,7 @@ export class HuggingFaceProvider implements VideoProvider {
         console.warn("[huggingface] description de l'API illisible, repli sur l'endpoint par défaut :", toMessage(err));
       }
 
-      const { endpoint, payload } = buildCall(info, prompt, duration, extraParams());
+      const { endpoint, payload } = buildCall(info, prompt, duration, extraParams(), ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT]);
       console.log(
         `[huggingface] ${spaceId} ${endpoint} paramètres :`,
         Object.entries(payload)

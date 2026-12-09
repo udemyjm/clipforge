@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       video_jobs: {
         Row: {
+          aspect: string
           created_at: string
           duration_s: number
           error: string | null
@@ -27,6 +28,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          aspect?: string
           created_at?: string
           duration_s?: number
           error?: string | null
@@ -37,6 +39,7 @@ export type Database = {
           video_path?: string | null
         }
         Update: {
+          aspect?: string
           created_at?: string
           duration_s?: number
           error?: string | null
