@@ -2,117 +2,146 @@ import { NextResponse } from "next/server";
 import { Client } from "@gradio/client";
 
 // ROUTE TEMPORAIRE DE DIAGNOSTIC : à supprimer après usage. Protégée par DEBUG_KEY.
+//   ?k=KEY&q=mots        -> cherche des Spaces (par likes) et indique leur matériel
+//   ?k=KEY&spaces=a/b,c/d -> matériel et état de ces Spaces
+//   ?k=KEY&probe=a/b     -> décrit l'API du Space ; avec &endpoint=/x&payload={json}&wait=60 lance un job
 export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
-type Msg = { type?: string; stage?: string; position?: number; eta?: number; message?: string };
+type Msg = {
+  type?: string;
+  stage?: string;
+  position?: number;
+  eta?: number;
+  message?: string;
+  data?: unknown;
+};
 type ApiInfo = {
   named_endpoints?: Record<
     string,
     { parameters?: { parameter_name?: string; parameter_default?: unknown }[] }
   >;
 };
+type SpaceInfo = {
+  likes?: number;
+  sdk?: string;
+  lastModified?: string;
+  runtime?: { stage?: string; hardware?: { current?: string | null; requested?: string | null } };
+};
 
 export async function GET(request: Request) {
   const key = process.env.DEBUG_KEY;
-  if (!key || new URL(request.url).searchParams.get("k") !== key) {
+  const params = new URL(request.url).searchParams;
+  if (!key || params.get("k") !== key) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
 
   const t0 = Date.now();
   const timeline: string[] = [];
   const log = (s: string) => timeline.push(`${((Date.now() - t0) / 1000).toFixed(1)} s : ${s}`);
-  const out: Record<string, unknown> = {
-    node: process.version,
-    eventSourceGlobal: typeof (globalThis as { EventSource?: unknown }).EventSource,
-    spaceId: process.env.HF_SPACE_ID,
-    extraParams: process.env.HF_EXTRA_PARAMS,
-  };
-
-  const spaceId = process.env.HF_SPACE_ID ?? "";
   const token = process.env.HF_TOKEN ?? "";
+  const headers = { Authorization: `Bearer ${token}` };
+  const out: Record<string, unknown> = {};
 
   try {
-    // 1. État du Space et du compte, tels que le serveur les voit (sans afficher le token).
-    const headers = { Authorization: `Bearer ${token}` };
-    const spaceRes = await fetch(`https://huggingface.co/api/spaces/${spaceId}`, { headers });
-    const space = (await spaceRes.json().catch(() => ({}))) as {
-      runtime?: { stage?: string; hardware?: { current?: string | null; requested?: string | null } };
-      sdk?: string;
-      error?: string;
-    };
-    out.space = {
-      httpStatus: spaceRes.status,
-      stage: space.runtime?.stage,
-      hardware: space.runtime?.hardware,
-      sdk: space.sdk,
-      error: space.error,
-    };
-    const whoRes = await fetch("https://huggingface.co/api/whoami-v2", { headers });
-    const who = (await whoRes.json().catch(() => ({}))) as {
-      isPro?: boolean;
-      auth?: { accessToken?: { role?: string } };
-    };
-    out.account = { httpStatus: whoRes.status, isPro: who.isPro, tokenRole: who.auth?.accessToken?.role };
-    log("état du Space et du compte lus");
-
-    // 2. Connexion et description de l'API.
-    const hfToken = token as `hf_${string}`;
-    const options = { hf_token: hfToken, token: hfToken };
-    const client = await Client.connect(spaceId, options);
-    log("connexion au Space ok");
-
-    const viewApi = (client as unknown as { view_api?: () => Promise<unknown> }).view_api;
-    const info = viewApi ? ((await viewApi.call(client)) as ApiInfo) : undefined;
-    out.endpoints = Object.fromEntries(
-      Object.entries(info?.named_endpoints ?? {}).map(([name, endpoint]) => [
-        name,
-        (endpoint.parameters ?? []).map((p) => `${p.parameter_name}=${JSON.stringify(p.parameter_default)}`),
-      ]),
-    );
-    log("description de l'API lue");
-
-    // 3. Plus petit job possible, en observant chaque message pendant 70 s maximum.
-    const payload = { prompt: "a cat walking", width: 512, height: 512, num_frames: 25, num_inference_steps: 20 };
-    const job = client.submit("/generate_video", payload) as unknown as AsyncIterable<Msg> & {
-      cancel?: () => unknown;
-    };
-    log("submit() appelé");
-
-    const iterator = job[Symbol.asyncIterator]();
-    const deadline = Date.now() + 70_000;
-    while (Date.now() < deadline) {
-      const next = await Promise.race([
-        iterator.next(),
-        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), deadline - Date.now())),
-      ]);
-      if (next === "timeout") {
-        log("AUCUN message reçu avant la fin du délai");
-        break;
-      }
-      if (next.done) {
-        log("flux terminé");
-        break;
-      }
-      const m = next.value;
-      log(
-        [
-          `message ${m.type ?? "?"}`,
-          m.stage ? `stage=${m.stage}` : "",
-          m.position !== undefined ? `position=${m.position}` : "",
-          m.eta !== undefined ? `eta=${Math.round(m.eta)}` : "",
-          m.message ? `message=${String(m.message).slice(0, 200)}` : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-      if (m.type === "data") break;
+    // 1. Recherche et matériel des Spaces.
+    const ids = (params.get("spaces") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const q = params.get("q");
+    if (q) {
+      const search = new URLSearchParams({ search: q, sort: "likes", direction: "-1", limit: "15" });
+      const res = await fetch(`https://huggingface.co/api/spaces?${search}`, { headers });
+      const list = (await res.json().catch(() => [])) as { id?: string }[];
+      for (const s of Array.isArray(list) ? list : []) if (s.id) ids.push(s.id);
+      log(`recherche « ${q} » : ${ids.length} Spaces`);
     }
-    try {
-      await Promise.resolve(job.cancel?.());
-      log("job annulé");
-    } catch {
-      /* ignore */
+    if (ids.length > 0) {
+      out.spaces = await Promise.all(
+        ids.slice(0, 20).map(async (id) => {
+          const r = await fetch(`https://huggingface.co/api/spaces/${id}`, { headers });
+          const j = (await r.json().catch(() => ({}))) as SpaceInfo;
+          return {
+            id,
+            http: r.status,
+            stage: j.runtime?.stage,
+            hardware: j.runtime?.hardware?.current,
+            requested: j.runtime?.hardware?.requested,
+            likes: j.likes,
+            modifie: j.lastModified?.slice(0, 10),
+          };
+        }),
+      );
+    }
+
+    // 2. Description de l'API d'un Space et, si demandé, un job observé message par message.
+    const probe = params.get("probe");
+    if (probe) {
+      const hfToken = token as `hf_${string}`;
+      const options = { hf_token: hfToken, token: hfToken };
+      const client = await Client.connect(probe, options);
+      log(`connexion à ${probe} ok`);
+
+      const viewApi = (client as unknown as { view_api?: () => Promise<unknown> }).view_api;
+      const info = viewApi ? ((await viewApi.call(client)) as ApiInfo) : undefined;
+      out.endpoints = Object.fromEntries(
+        Object.entries(info?.named_endpoints ?? {}).map(([name, endpoint]) => [
+          name,
+          (endpoint.parameters ?? []).map(
+            (p) => `${p.parameter_name}=${JSON.stringify(p.parameter_default)}`,
+          ),
+        ]),
+      );
+      log("description de l'API lue");
+
+      const endpoint = params.get("endpoint");
+      const payloadRaw = params.get("payload");
+      if (endpoint && payloadRaw) {
+        const payload = JSON.parse(payloadRaw) as Record<string, unknown>;
+        const waitS = Math.min(100, Math.max(5, Number(params.get("wait") ?? 60)));
+        const job = client.submit(endpoint, payload) as unknown as AsyncIterable<Msg> & {
+          cancel?: () => unknown;
+        };
+        log("submit() appelé");
+
+        const iterator = job[Symbol.asyncIterator]();
+        const deadline = Date.now() + waitS * 1000;
+        while (Date.now() < deadline) {
+          const next = await Promise.race([
+            iterator.next(),
+            new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), deadline - Date.now())),
+          ]);
+          if (next === "timeout") {
+            log(`AUCUN résultat après ${waitS} s`);
+            break;
+          }
+          if (next.done) {
+            log("flux terminé");
+            break;
+          }
+          const m = next.value;
+          log(
+            [
+              `message ${m.type ?? "?"}`,
+              m.stage ? `stage=${m.stage}` : "",
+              m.position !== undefined ? `position=${m.position}` : "",
+              m.eta !== undefined ? `eta=${Math.round(m.eta)}` : "",
+              m.message ? `message=${String(m.message).slice(0, 200)}` : "",
+              m.type === "data" ? `data=${JSON.stringify(m.data).slice(0, 300)}` : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          );
+          if (m.type === "data") break;
+        }
+        try {
+          await Promise.resolve(job.cancel?.());
+          log("job annulé (sans effet s'il était terminé)");
+        } catch {
+          /* ignore */
+        }
+      }
     }
   } catch (err) {
     log(`ERREUR : ${err instanceof Error ? err.message : JSON.stringify(err)}`);
