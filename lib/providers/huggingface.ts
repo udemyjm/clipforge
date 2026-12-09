@@ -175,12 +175,17 @@ export class HuggingFaceProvider implements VideoProvider {
       let lastKey = "";
 
       const consume = (async (): Promise<unknown[]> => {
-        for await (const msg of job) {
+        const iterator = (job as AsyncIterable<GradioMessage>)[Symbol.asyncIterator]();
+        for (;;) {
+          const next = await iterator.next();
+          const elapsed = Math.round((Date.now() - startedAt) / 1000);
+          if (next.done) break;
+          const msg = next.value;
+          console.log(`[huggingface] message « ${msg.type ?? "?"} » après ${elapsed} s`);
           if (msg.type === "status") {
             const key = `${msg.stage ?? ""}:${msg.position ?? ""}`;
             if (key !== lastKey) {
               lastKey = key;
-              const elapsed = Math.round((Date.now() - startedAt) / 1000);
               const position = msg.position !== undefined ? ` (position ${msg.position} dans la file)` : "";
               console.log(`[huggingface] état « ${msg.stage ?? "?"} » après ${elapsed} s${position}`);
             }
