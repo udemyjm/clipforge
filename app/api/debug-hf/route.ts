@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
+import { after } from "next/server";
 import { Client } from "@gradio/client";
+import { generateVideo } from "@/lib/providers";
 
 // ROUTE TEMPORAIRE DE DIAGNOSTIC : à supprimer après usage. Protégée par DEBUG_KEY.
 //   ?k=KEY&q=mots        -> cherche des Spaces (par likes) et indique leur matériel
 //   ?k=KEY&spaces=a/b,c/d -> matériel et état de ces Spaces
 //   ?k=KEY&probe=a/b     -> décrit l'API du Space ; avec &endpoint=/x&payload={json}&wait=60 lance un job
-export const maxDuration = 120;
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 type Msg = {
@@ -34,6 +36,28 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   if (!key || params.get("k") !== key) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+
+  if (params.get("run") === "provider") {
+    const t = Date.now();
+    const sec = () => ((Date.now() - t) / 1000).toFixed(1);
+    if (params.get("bg") === "1") {
+      after(async () => {
+        try {
+          const r = await generateVideo("a baby cat", 2);
+          console.log(`[debug-provider/after] OK en ${sec()} s ${r.videoUrl.slice(0, 60)}`);
+        } catch (e) {
+          console.log(`[debug-provider/after] ECHEC après ${sec()} s : ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
+      return NextResponse.json({ started: true });
+    }
+    try {
+      const r = await generateVideo("a baby cat", 2);
+      return NextResponse.json({ ok: true, seconds: sec(), url: r.videoUrl.slice(0, 80) });
+    } catch (e) {
+      return NextResponse.json({ ok: false, seconds: sec(), error: e instanceof Error ? e.message : String(e) });
+    }
   }
 
   const t0 = Date.now();
