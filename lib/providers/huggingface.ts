@@ -5,8 +5,9 @@ import { ASPECTS, DEFAULT_ASPECT, MAX_DURATION_S, type Aspect } from "../formats
 
 const PROVIDER = "huggingface";
 const MIN_DURATION_S = 0.5;
-// Doit rester sous maxDuration (300 s) de la route /api/generate.
-const TIMEOUT_MS = 270_000;
+// Le Space réserve 60-75 s de GPU par appel : au-delà de 150 s sans résultat, le quota gratuit est
+// presque sûrement épuisé (le Space ne renvoie alors aucun message). Reste sous maxDuration (300 s).
+const TIMEOUT_MS = 150_000;
 // Utilisé seulement si le Space attend un nombre d'images plutôt qu'une durée (Wan 2.2 TI2V-5B : 24 fps).
 const FRAMES_FPS = 24;
 // Repli si la description de l'API du Space est illisible (Space Wan 2.2 Lightning de référence).
@@ -217,7 +218,7 @@ export class HuggingFaceProvider implements VideoProvider {
           }
           reject(
             new ProviderError(
-              "Délai dépassé côté Hugging Face (file d'attente ou génération trop longue)",
+              "Pas de réponse du Space après 2 min 30 : le quota GPU gratuit de Hugging Face est probablement épuisé (ou le Space est saturé). Réessaie plus tard.",
               PROVIDER,
             ),
           );
