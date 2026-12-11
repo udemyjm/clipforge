@@ -78,6 +78,23 @@ function extraParams(): Record<string, unknown> {
   return {};
 }
 
+// LTX Video comprend surtout l'anglais et suit mieux des descriptions de scène complètes.
+// On complète le prompt sans toucher à ce que l'utilisateur a écrit (le job garde son texte d'origine).
+const FRAMING: Record<Aspect, string> = {
+  "16:9": "the whole subject fully visible in frame",
+  "9:16": "vertical framing, medium-wide shot, the whole subject fully visible from head to toe, centered in frame",
+  "1:1": "centered composition, the whole subject fully visible in frame",
+  "4:3": "the whole subject fully visible in frame",
+};
+const STYLE = "natural smooth motion, sharp details, realistic, high quality";
+const NEGATIVE =
+  "worst quality, inconsistent motion, blurry, jittery, distorted, deformed, cropped, cut off, out of frame, " +
+  "headless, extra limbs, text, subtitles, captions, watermark, logo";
+
+function enhancePrompt(prompt: string, aspect: Aspect): string {
+  return `${prompt.trim().replace(/[.\s]+$/, "")}. ${FRAMING[aspect]}, ${STYLE}`;
+}
+
 /** Wan attend 4k + 1 images. */
 function framesFor(durationS: number) {
   return 4 * Math.round((durationS * FRAMES_FPS) / 4) + 1;
@@ -120,6 +137,7 @@ function buildCall(
     else if (/duration/i.test(name)) payload[name] = durationS;
     else if (/^(num_)?frames?$/i.test(name)) payload[name] = framesFor(durationS);
     else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
+    else if (/^negative/i.test(name)) payload[name] = NEGATIVE;
   }
   // Les réglages ne s'appliquent que s'ils correspondent à un paramètre de l'endpoint.
   for (const [key, value] of Object.entries(extras)) {
@@ -171,7 +189,7 @@ export class HuggingFaceProvider implements VideoProvider {
         console.warn("[huggingface] description de l'API illisible, repli sur l'endpoint par défaut :", toMessage(err));
       }
 
-      const { endpoint, payload } = buildCall(info, prompt, duration, extraParams(), ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT]);
+      const { endpoint, payload } = buildCall(info, enhancePrompt(prompt, aspect), duration, extraParams(), ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT]);
       console.log(
         `[huggingface] ${spaceId} ${endpoint} paramètres :`,
         Object.entries(payload)

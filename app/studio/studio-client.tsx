@@ -91,12 +91,18 @@ export default function StudioClient() {
             rows={4}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Un renard roux court dans une forêt enneigée au lever du soleil, plan large, cinématique"
+            placeholder="A red fox running through a snowy forest at sunrise, wide shot, cinematic"
             className="w-full resize-y rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3 text-sm text-white placeholder:text-zinc-500 focus:border-violet-500 focus:outline-none"
           />
-          <p className="mt-1 text-right text-xs text-zinc-500">
-            {prompt.length}/{MAX_PROMPT}
-          </p>
+          <div className="mt-1 flex items-start justify-between gap-3 text-xs text-zinc-500">
+            <p>
+              Écris en <strong className="font-medium text-zinc-400">anglais</strong>, avec une scène complète
+              (sujet, action, décor, lumière) : le modèle suit bien mieux.
+            </p>
+            <p className="shrink-0">
+              {prompt.length}/{MAX_PROMPT}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
