@@ -14,6 +14,40 @@ export type Database = {
   }
   public: {
     Tables: {
+      clip_jobs: {
+        Row: {
+          clips: Json | null
+          created_at: string
+          error: string | null
+          id: string
+          options: Json
+          status: string
+          user_id: string
+          video_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          clips?: Json | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          options: Json
+          status?: string
+          user_id?: string
+          video_id: string
+        }
+        Update: {
+          clips?: Json | null
+          created_at?: string
+          error?: string | null
+          id?: string
+          options?: Json
+          status?: string
+          user_id?: string
+          video_id?: string
+        }
+        Relationships: []
+      }
       video_jobs: {
         Row: {
           aspect: string

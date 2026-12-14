@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import StudioClient from "./studio-client";
+import StudioNav from "./nav";
 
 export default async function StudioPage() {
   const supabase = await createClient();
@@ -23,6 +24,7 @@ export default async function StudioPage() {
           </button>
         </form>
       </header>
+      <StudioNav active="generate" />
       <StudioClient />
     </main>
   );
