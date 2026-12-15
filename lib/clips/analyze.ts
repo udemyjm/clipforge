@@ -60,17 +60,23 @@ const RESPONSE_SCHEMA = {
   },
 };
 
-async function askGemini(videoId: string, options: ClipOptions): Promise<unknown> {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new AnalyzeError("GEMINI_API_KEY n'est pas configurée sur le serveur.");
-  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Une requête à un modèle. Renvoie le texte, ou le statut HTTP si le modèle est à essayer ailleurs. */
+async function callModel(
+  model: string,
+  key: string,
+  videoId: string,
+  options: ClipOptions,
+  signal: AbortSignal,
+): Promise<{ text: string } | { status: number }> {
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
       body: JSON.stringify({
         contents: [
           {
@@ -89,16 +95,10 @@ async function askGemini(videoId: string, options: ClipOptions): Promise<unknown
       }),
     },
   );
-
   if (!res.ok) {
-    console.error("[clips] Gemini", res.status, (await res.text()).slice(0, 1000));
-    if (res.status === 429) throw new AnalyzeError("Quota gratuit Gemini épuisé. Réessaie plus tard.");
-    if (res.status === 400 || res.status === 403) {
-      throw new AnalyzeError("Gemini refuse cette vidéo (privée, non répertoriée, trop longue) ou la clé.");
-    }
-    throw new AnalyzeError(`Gemini est indisponible (${res.status}). Réessaie.`);
+    console.error("[clips] Gemini", model, res.status, (await res.text()).slice(0, 500));
+    return { status: res.status };
   }
-
   const body = (await res.json()) as {
     candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
   };
@@ -106,8 +106,33 @@ async function askGemini(videoId: string, options: ClipOptions): Promise<unknown
     ?.filter((p) => !p.thought)
     .map((p) => p.text ?? "")
     .join("");
-  if (!text) throw new AnalyzeError("Gemini n'a rien renvoyé pour cette vidéo.");
-  return JSON.parse(text);
+  return text ? { text } : { status: 204 };
+}
+
+async function askGemini(videoId: string, options: ClipOptions): Promise<unknown> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new AnalyzeError("GEMINI_API_KEY n'est pas configurée sur le serveur.");
+  const preferred = process.env.GEMINI_MODEL;
+  const models = [...new Set([...(preferred ? [preferred] : []), ...FALLBACK_MODELS])];
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+
+  // 503 / 500 : modèle surchargé, on réessaie une fois puis on passe au suivant.
+  // 429 : quota de ce modèle épuisé, on passe directement au suivant.
+  let last = 0;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await callModel(model, key, videoId, options, signal);
+      if ("text" in result) return JSON.parse(result.text);
+      last = result.status;
+      if (last === 400 || last === 403) {
+        throw new AnalyzeError("Gemini refuse cette vidéo (privée, non répertoriée, trop longue) ou la clé.");
+      }
+      if (last === 429 || last === 404 || last === 204) break;
+      await sleep(3000);
+    }
+  }
+  if (last === 429) throw new AnalyzeError("Quota gratuit Gemini épuisé. Réessaie plus tard.");
+  throw new AnalyzeError(`Gemini est surchargé (${last}). Réessaie dans quelques minutes.`);
 }
 
 /** Exécuté en arrière-plan via after(). */
