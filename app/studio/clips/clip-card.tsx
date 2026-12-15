@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatTime, parseTimestamp, type Clip, type Language } from "@/lib/clips/options";
+import { captureClip, captureSupported, type Captured } from "@/lib/clips/capture";
 import { extractAudio, renderClip, type Style, type Word } from "@/lib/clips/render";
+import { createYouTubePlayer } from "@/lib/clips/youtube-player";
 import { inputClass } from "./ui";
 
 export default function ClipCard({
@@ -30,6 +32,9 @@ export default function ClipCard({
   const [step, setStep] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [output, setOutput] = useState<{ url: string; name: string } | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [hint, setHint] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
   const transcript = useRef<{ key: string; words: Word[] } | null>(null);
 
@@ -41,36 +46,77 @@ export default function ClipCard({
   const valid = start !== null && end !== null && end > start && end - start <= 200;
   const busy = busyClip === id;
 
-  async function getWords(source: File, s: number, e: number, signal: AbortSignal): Promise<Word[]> {
-    const key = `${source.name}:${source.size}:${s}:${e}`;
-    if (transcript.current?.key === key) return transcript.current.words;
-    const audio = await extractAudio(source, s, e, {
-      signal,
-      onProgress: (r) => setStep(`1/2 · Écoute du son ${Math.round(r * 100)} %`),
-    });
-    setStep("1/2 · Transcription…");
+  async function transcribe(audio: Blob, signal: AbortSignal): Promise<Word[]> {
+    setStep("2/3 · Transcription…");
     const form = new FormData();
     form.append("audio", audio);
     form.append("language", language);
     const res = await fetch("/api/transcribe", { method: "POST", body: form, signal });
     const body = (await res.json().catch(() => null)) as { words?: Word[]; error?: string } | null;
     if (!res.ok || !body?.words) throw new Error(body?.error ?? "Transcription impossible.");
-    transcript.current = { key, words: body.words };
     return body.words;
   }
 
+  async function wordsFromFile(source: File, s: number, e: number, signal: AbortSignal): Promise<Word[]> {
+    const key = `${source.name}:${source.size}:${s}:${e}`;
+    if (transcript.current?.key === key) return transcript.current.words;
+    const audio = await extractAudio(source, s, e, {
+      signal,
+      onProgress: (r) => setStep(`1/3 · Écoute du son ${Math.round(r * 100)} %`),
+    });
+    const words = await transcribe(audio, signal);
+    transcript.current = { key, words };
+    return words;
+  }
+
+  /** Enregistre le passage pendant que YouTube le joue dans l'onglet. */
+  async function recordFromYouTube(s: number, e: number, signal: AbortSignal): Promise<Captured> {
+    setRecording(true);
+    try {
+      // Laisse React afficher la zone du lecteur avant de la remplir.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const box = boxRef.current;
+      if (!box) throw new Error("Zone d'enregistrement introuvable.");
+      setHint("Chargement du lecteur YouTube…");
+      const yt = await createYouTubePlayer(box, videoId);
+      setHint("Autorise le partage de cet onglet, avec le son, puis ne touche à rien (ne change pas d'onglet).");
+      return await captureClip(box, yt.player, { start: s, end: e, expectedDuration: yt.duration }, {
+        signal,
+        onStatus: (text) => {
+          setHint(text);
+          setStep(`1/3 · ${text}`);
+        },
+      });
+    } finally {
+      boxRef.current?.replaceChildren();
+      setRecording(false);
+    }
+  }
+
   async function exportClip() {
-    if (!file || !valid) return;
+    if (!valid || (!file && !captureSupported())) return;
     const controller = new AbortController();
     abort.current = controller;
     setBusyClip(id);
     setError(null);
     setOutput(null);
     try {
-      const words = style.captions === "none" ? [] : await getWords(file, start, end, controller.signal);
-      const { blob, extension } = await renderClip(file, { start, end, title: clip.title }, style, words, {
+      let source: Blob;
+      let range = { start, end };
+      let words: Word[] = [];
+      const wantCaptions = style.captions !== "none";
+      if (file) {
+        source = file;
+        if (wantCaptions) words = await wordsFromFile(file, start, end, controller.signal);
+      } else {
+        const rec = await recordFromYouTube(start, end, controller.signal);
+        source = rec.video;
+        range = { start: 0, end: rec.seconds };
+        if (wantCaptions) words = await transcribe(rec.audio, controller.signal);
+      }
+      const { blob, extension } = await renderClip(source, { ...range, title: clip.title }, style, words, {
         signal: controller.signal,
-        onProgress: (r) => setStep(`Rendu ${Math.round(r * 100)} % · garde cet onglet visible`),
+        onProgress: (r) => setStep(`3/3 · Rendu ${Math.round(r * 100)} % · garde cet onglet visible`),
       });
       const slug = clip.title.normalize("NFD").replace(/[^\w ]/g, "").trim().replace(/ +/g, "-").slice(0, 50);
       setOutput({ url: URL.createObjectURL(blob), name: `${slug || "clip"}.${extension}` });
@@ -124,8 +170,8 @@ export default function ClipCard({
         ) : (
           <button
             onClick={() => void exportClip()}
-            disabled={!file || !valid || busyClip !== null}
-            title={file ? undefined : "Choisis d'abord le fichier vidéo"}
+            disabled={!valid || busyClip !== null || (!file && !captureSupported())}
+            title={!file && !captureSupported() ? "Utilise Chrome, Edge ou Brave sur ordinateur" : undefined}
             className="rounded-md bg-violet-600 px-3 py-1.5 font-medium text-white hover:bg-violet-500 disabled:opacity-50"
           >
             Exporter
@@ -142,6 +188,19 @@ export default function ClipCard({
         {busy && <span className="text-amber-300">{step}</span>}
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
+      {recording && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black p-4">
+          <p className="max-w-xl text-center text-sm text-amber-300">{hint}</p>
+          <div
+            ref={boxRef}
+            className="pointer-events-none bg-zinc-950"
+            style={{ width: "min(100%, calc((100vh - 140px) * 16 / 9))", aspectRatio: "16 / 9" }}
+          />
+          <button onClick={() => abort.current?.abort()} className="rounded-md border border-zinc-700 px-4 py-1.5 text-sm text-zinc-200 hover:bg-zinc-900">
+            Annuler
+          </button>
+        </div>
+      )}
     </article>
   );
 }

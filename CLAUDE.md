@@ -24,5 +24,5 @@ Email + mot de passe (Supabase). La confirmation d'email passe par le template p
 
 ## Clipping (/studio/clips)
 - Analyse : `lib/clips/analyze.ts` envoie le lien YouTube à Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`), résultat dans `clip_jobs`. Limite 5 par jour (API + trigger SQL).
-- Export : 100 % navigateur (`lib/clips/render.ts`, canvas + MediaRecorder, temps réel) à partir d'un fichier local. Aucun téléchargement YouTube côté serveur (IP datacenter bloquées).
+- Export : 100 % navigateur (`lib/clips/render.ts`, canvas + MediaRecorder, temps réel). Source : fichier local, sinon enregistrement de l'onglet pendant la lecture du lecteur YouTube (`capture.ts` + `youtube-player.ts`, Region Capture, Chromium bureau). Aucun téléchargement YouTube côté serveur (IP datacenter bloquées). Capture d'onglet non testable en environnement sans écran : à valider à la main.
 - Sous-titres : `/api/transcribe` vers Groq Whisper (`GROQ_API_KEY`), horodatage mot à mot.

@@ -48,7 +48,7 @@ export function groupWords(words: Word[], maxWords = 4, maxChars = 22): Word[][]
   return groups;
 }
 
-function pickMime(candidates: string[]): string {
+export function pickMime(candidates: string[]): string {
   const found = candidates.find((m) => MediaRecorder.isTypeSupported(m));
   if (!found) throw new Error("Ce navigateur ne sait pas enregistrer de vidéo. Utilise Chrome ou Edge.");
   return found;
@@ -87,9 +87,11 @@ async function openSegment(file: Blob, start: number) {
     if (start >= video.duration) {
       throw new Error("Ce fichier est plus court que le début du clip : est-ce bien la même vidéo ?");
     }
-    const seeked = once(video, "seeked");
-    video.currentTime = start;
-    await seeked;
+    if (Math.abs(video.currentTime - start) > 0.01) {
+      const seeked = once(video, "seeked");
+      video.currentTime = start;
+      await seeked;
+    }
     // Le son va vers l'enregistreur uniquement, pas vers les haut-parleurs.
     const sink = audio.createMediaStreamDestination();
     audio.createMediaElementSource(video).connect(sink);
@@ -101,7 +103,7 @@ async function openSegment(file: Blob, start: number) {
   }
 }
 
-function record(stream: MediaStream, options: MediaRecorderOptions) {
+export function record(stream: MediaStream, options: MediaRecorderOptions) {
   const recorder = new MediaRecorder(stream, options);
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
