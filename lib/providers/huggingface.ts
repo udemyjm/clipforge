@@ -138,6 +138,9 @@ function buildCall(
     else if (/^(num_)?frames?$/i.test(name)) payload[name] = framesFor(durationS);
     else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
     else if (/^negative/i.test(name)) payload[name] = NEGATIVE;
+    // Wan TI2V : l'image de départ est facultative mais le client Gradio exige une valeur.
+    // null = pas d'image, donc texte vers vidéo.
+    else if (/image|img/i.test(name)) payload[name] = null;
   }
   // Les réglages ne s'appliquent que s'ils correspondent à un paramètre de l'endpoint.
   for (const [key, value] of Object.entries(extras)) {
