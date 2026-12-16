@@ -7,30 +7,37 @@ export default function StylePanel({
   file,
   onFile,
   disabled,
+  showSource = true,
 }: {
   style: Style;
   onChange: (style: Style) => void;
-  file: File | null;
-  onFile: (file: File | null) => void;
+  file?: File | null;
+  onFile?: (file: File | null) => void;
   disabled: boolean;
+  /** Champ « fichier source » : à l'étape de réglage, pas dans la modification d'un clip. */
+  showSource?: boolean;
 }) {
   const set = <K extends keyof Style>(key: K, value: Style[K]) => onChange({ ...style, [key]: value });
 
   return (
     <fieldset disabled={disabled} className="flex flex-col gap-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-      <Field label="Fichier vidéo source (facultatif, il reste sur ton PC)">
-        <input
-          type="file"
-          accept="video/mp4,video/webm,video/quicktime,video/x-matroska"
-          onChange={(e) => onFile(e.target.files?.[0] ?? null)}
-          className={inputClass}
-        />
-      </Field>
-      <p className="text-xs text-zinc-500">
-        {file
-          ? "Le clip sera découpé dans ce fichier : plus rapide et meilleure qualité."
-          : "Sans fichier, le site enregistre le clip depuis YouTube pendant sa lecture (Chrome, Edge ou Brave sur ordinateur). Il faut autoriser le partage de l'onglet avec le son, et compter la durée du clip pour l'enregistrement, puis autant pour le rendu."}
-      </p>
+      {showSource && (
+        <>
+          <Field label="Fichier vidéo source (facultatif, il reste sur ton PC)">
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,video/x-matroska"
+              onChange={(e) => onFile?.(e.target.files?.[0] ?? null)}
+              className={inputClass}
+            />
+          </Field>
+          <p className="text-xs text-zinc-500">
+            {file
+              ? "Les clips seront découpés dans ce fichier : plus rapide, meilleure qualité, et aucune autorisation à donner."
+              : "Sans fichier, chaque clip est enregistré depuis YouTube pendant sa lecture (Chrome, Edge ou Brave sur ordinateur) : le navigateur te demande d'autoriser le partage de l'onglet, et il faut compter la durée du clip pour l'enregistrement, puis autant pour le rendu. La même vidéo en MP4 (YouTube Studio, menu de la vidéo, Télécharger) est bien plus simple."}
+          </p>
+        </>
+      )}
       <div className="grid gap-3 sm:grid-cols-3">
         <Select label="Format" value={style.aspect} onChange={(v) => set("aspect", v)} options={[["9:16", "9:16 · Shorts / TikTok"], ["4:5", "4:5"], ["1:1", "1:1 · carré"], ["16:9", "16:9 · paysage"]]} />
         <Select label="Cadrage" value={style.layout} onChange={(v) => set("layout", v)} options={[["fit", "Entier + fond flou"], ["fill", "Plein écran recadré"], ["gaming", "Gaming avec facecam"]]} />

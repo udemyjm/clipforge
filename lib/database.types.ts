@@ -14,6 +14,60 @@ export type Database = {
   }
   public: {
     Tables: {
+      clip_files: {
+        Row: {
+          clip_index: number
+          created_at: string
+          end_s: number
+          id: string
+          job_id: string
+          path: string
+          size_bytes: number
+          start_s: number
+          style: Json
+          title: string
+          user_id: string
+          video_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          clip_index: number
+          created_at?: string
+          end_s: number
+          id?: string
+          job_id: string
+          path: string
+          size_bytes: number
+          start_s: number
+          style: Json
+          title: string
+          user_id?: string
+          video_id: string
+        }
+        Update: {
+          clip_index?: number
+          created_at?: string
+          end_s?: number
+          id?: string
+          job_id?: string
+          path?: string
+          size_bytes?: number
+          start_s?: number
+          style?: Json
+          title?: string
+          user_id?: string
+          video_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "clip_files_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "clip_jobs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       clip_jobs: {
         Row: {
           clips: Json | null
@@ -23,7 +77,9 @@ export type Database = {
           options: Json
           status: string
           user_id: string
+          video_author: string | null
           video_id: string
+          video_title: string | null
         }
         ComputedFields: never
         Insert: {
@@ -34,7 +90,9 @@ export type Database = {
           options: Json
           status?: string
           user_id?: string
+          video_author?: string | null
           video_id: string
+          video_title?: string | null
         }
         Update: {
           clips?: Json | null
@@ -44,7 +102,9 @@ export type Database = {
           options?: Json
           status?: string
           user_id?: string
+          video_author?: string | null
           video_id?: string
+          video_title?: string | null
         }
         Relationships: []
       }
