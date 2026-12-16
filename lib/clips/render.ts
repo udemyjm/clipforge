@@ -48,7 +48,7 @@ export function groupWords(words: Word[], maxWords = 4, maxChars = 22): Word[][]
   return groups;
 }
 
-function pickMime(candidates: string[]): string {
+export function pickMime(candidates: string[]): string {
   const found = candidates.find((m) => MediaRecorder.isTypeSupported(m));
   if (!found) throw new Error("Ce navigateur ne sait pas enregistrer de vidéo. Utilise Chrome ou Edge.");
   return found;
@@ -87,9 +87,11 @@ async function openSegment(file: Blob, start: number) {
     if (start >= video.duration) {
       throw new Error("Ce fichier est plus court que le début du clip : est-ce bien la même vidéo ?");
     }
-    const seeked = once(video, "seeked");
-    video.currentTime = start;
-    await seeked;
+    if (Math.abs(video.currentTime - start) > 0.01) {
+      const seeked = once(video, "seeked");
+      video.currentTime = start;
+      await seeked;
+    }
     // Le son va vers l'enregistreur uniquement, pas vers les haut-parleurs.
     const sink = audio.createMediaStreamDestination();
     audio.createMediaElementSource(video).connect(sink);
@@ -101,7 +103,7 @@ async function openSegment(file: Blob, start: number) {
   }
 }
 
-function record(stream: MediaStream, options: MediaRecorderOptions) {
+export function record(stream: MediaStream, options: MediaRecorderOptions) {
   const recorder = new MediaRecorder(stream, options);
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
@@ -113,6 +115,16 @@ function record(stream: MediaStream, options: MediaRecorderOptions) {
 }
 
 type RunOptions = { signal?: AbortSignal; onProgress?: (ratio: number) => void };
+
+const AUDIO_BPS = 160_000;
+/** Taille max d'un clip rangé dans le dossier (limite du bucket : 50 Mo, on garde une marge). */
+const MAX_FILE_BITS = 46_000_000 * 8;
+
+/** Réduit le débit vidéo pour que les longs clips tiennent sous la limite du stockage. */
+export function fitBitrate(wanted: number, seconds: number): number {
+  const allowed = MAX_FILE_BITS / Math.max(1, seconds) - AUDIO_BPS;
+  return Math.round(Math.max(1_200_000, Math.min(wanted, allowed)));
+}
 
 /** Extrait la piste audio du segment (pour la transcription). */
 export async function extractAudio(
@@ -280,8 +292,8 @@ export async function renderClip(
     ]);
     const { recorder, done } = record(stream, {
       mimeType,
-      videoBitsPerSecond: style.quality === 1080 ? 8_000_000 : 5_000_000,
-      audioBitsPerSecond: 160_000,
+      videoBitsPerSecond: fitBitrate(style.quality === 1080 ? 8_000_000 : 5_000_000, clip.end - clip.start),
+      audioBitsPerSecond: AUDIO_BPS,
     });
     recorder.start(1000);
     await video.play();
