@@ -164,8 +164,13 @@ function extractUrl(value: unknown): string | undefined {
 export class HuggingFaceProvider implements VideoProvider {
   readonly name = PROVIDER;
 
+  constructor(
+    private readonly spaceOverride?: string,
+    private readonly timeoutMs: number = TIMEOUT_MS,
+  ) {}
+
   async generate(prompt: string, durationS: number, aspect: Aspect = DEFAULT_ASPECT): Promise<{ videoUrl: string }> {
-    const spaceId = process.env.HF_SPACE_ID;
+    const spaceId = this.spaceOverride ?? process.env.HF_SPACE_ID;
     const token = process.env.HF_TOKEN;
     if (!spaceId || !token) {
       throw new ProviderError("HF_SPACE_ID ou HF_TOKEN manquant", PROVIDER);
@@ -236,11 +241,11 @@ export class HuggingFaceProvider implements VideoProvider {
           }
           reject(
             new ProviderError(
-              "Pas de réponse du Space après 2 min 30 : le quota GPU gratuit de Hugging Face est probablement épuisé (ou le Space est saturé). Réessaie plus tard.",
+              `Pas de réponse du Space ${spaceId} après ${Math.round(this.timeoutMs / 1000)} s : le quota GPU gratuit de Hugging Face est probablement épuisé (ou le Space est saturé). Réessaie plus tard.`,
               PROVIDER,
             ),
           );
-        }, TIMEOUT_MS);
+        }, this.timeoutMs);
       });
 
       const data = await Promise.race([consume, timeout]);
