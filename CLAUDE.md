@@ -21,6 +21,7 @@ Email + mot de passe (Supabase). La confirmation d'email passe par le template p
 ## Space Hugging Face
 `HF_SPACE_ID` est interchangeable : `lib/providers/huggingface.ts` lit l'API du Space (`view_api`) pour trouver l'endpoint et nommer `prompt` / durée ou nombre d'images. Les Spaces gratuits tombent ou se mettent en pause : vérifier qu'il affiche "Running" avant de le configurer, puis redéployer (une variable Vercel modifiée ne s'applique qu'au déploiement suivant).
 `HF_FALLBACK_SPACE_ID` (optionnel) : Space de repli essayé si `HF_SPACE_ID` échoue (`lib/providers/index.ts`, le prioritaire est limité à 110 s dans ce cas). Les Spaces Wan 2.2 "Lightning" (zerogpu-aoti) exigent une image : inutilisables en texte vers vidéo.
+Si l'endpoint du Space exige une image de départ (`input_image` sans valeur par défaut, ex. Wan 2.2 TI2V), `huggingface.ts` la crée d'abord avec `HF_IMAGE_SPACE_ID` (défaut `evalstate/flux1_schnell`) puis l'envoie au Space vidéo ; sans image la vidéo reste grise.
 `HF_EXTRA_PARAMS` (JSON, optionnel) est fusionné aux paramètres du Space pour réduire le temps de génération (LTX Video distilled, ZeroGPU, ~35 s pour 2 s de vidéo : `{"mode":"text-to-video","height_ui":512,"width_ui":704}` ; vérifier le matériel du Space via l'API HF : `zero-a10g` = GPU, `cpu-basic` = inutilisable). Les logs `[huggingface]` indiquent l'état dans la file (pending / generating) ; à l'expiration (150 s) le calcul est annulé côté Space.
 
 ## Clipping (/studio/clips)

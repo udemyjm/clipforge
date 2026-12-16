@@ -1,4 +1,4 @@
-import { Client } from "@gradio/client";
+import { Client, handle_file } from "@gradio/client";
 import { ProviderError, QuotaExceededError } from "./errors";
 import type { VideoProvider } from "./types";
 import { ASPECTS, DEFAULT_ASPECT, MAX_DURATION_S, type Aspect } from "../formats";
@@ -14,8 +14,15 @@ const FRAMES_FPS = 24;
 const FALLBACK_ENDPOINT = "/generate_video";
 
 type ApiShape = {
-  named_endpoints?: Record<string, { parameters?: { parameter_name?: string }[] }>;
+  named_endpoints?: Record<
+    string,
+    { parameters?: { parameter_name?: string; parameter_has_default?: boolean }[] }
+  >;
 };
+
+// Space texte vers image qui fournit l'image de départ aux Spaces image vers vidéo (Wan 2.2 TI2V).
+const DEFAULT_IMAGE_SPACE = "evalstate/flux1_schnell";
+const IMAGE_TIMEOUT_MS = 45_000;
 
 // Messages émis par client.submit() : état de la file puis résultat.
 type GradioMessage = {
@@ -115,6 +122,10 @@ function buildCall(
     .map(([name, endpoint]) => ({
       name,
       params: (endpoint.parameters ?? []).map((p) => p.parameter_name ?? ""),
+      // Image de départ exigée (sans valeur par défaut) : le client Gradio refuse de lancer sans elle.
+      requiredImage: (endpoint.parameters ?? []).find(
+        (p) => /image|img/i.test(p.parameter_name ?? "") && p.parameter_has_default === false,
+      )?.parameter_name,
     }))
     .filter((e) => e.params.some((p) => /^prompt$/i.test(p)));
   const chosen = candidates.find((e) => /generat|video/i.test(e.name)) ?? candidates[0];
@@ -128,7 +139,7 @@ function buildCall(
       height: size.height,
       ...extras,
     };
-    return { endpoint: FALLBACK_ENDPOINT, payload };
+    return { endpoint: FALLBACK_ENDPOINT, payload, imageParam: undefined as string | undefined };
   }
 
   const payload: Record<string, unknown> = {};
@@ -138,9 +149,6 @@ function buildCall(
     else if (/^(num_)?frames?$/i.test(name)) payload[name] = framesFor(durationS);
     else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
     else if (/^negative/i.test(name)) payload[name] = NEGATIVE;
-    // Wan TI2V : l'image de départ est facultative mais le client Gradio exige une valeur.
-    // null = pas d'image, donc texte vers vidéo.
-    else if (/image|img/i.test(name)) payload[name] = null;
   }
   // Les réglages ne s'appliquent que s'ils correspondent à un paramètre de l'endpoint.
   for (const [key, value] of Object.entries(extras)) {
@@ -151,7 +159,57 @@ function buildCall(
     if (/^height/i.test(name)) payload[name] = size.height;
     else if (/^width/i.test(name)) payload[name] = size.width;
   }
-  return { endpoint: chosen.name, payload };
+  return { endpoint: chosen.name, payload, imageParam: chosen.requiredImage };
+}
+
+/**
+ * Crée l'image de départ d'une vidéo à partir du texte (Space texte vers image).
+ * Sans elle, un Space image vers vidéo anime une image vide et la vidéo reste grise.
+ */
+async function createStartImage(prompt: string, size: { width: number; height: number }, token: string): Promise<Blob> {
+  const spaceId = process.env.HF_IMAGE_SPACE_ID?.trim() || DEFAULT_IMAGE_SPACE;
+  const hfToken = token as `hf_${string}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const client = await Client.connect(spaceId, { hf_token: hfToken, token: hfToken });
+    let info: ApiShape | undefined;
+    try {
+      const viewApi = (client as unknown as { view_api?: () => Promise<unknown> }).view_api;
+      info = viewApi ? ((await viewApi.call(client)) as ApiShape) : undefined;
+    } catch {
+      /* repli sur l'endpoint par défaut */
+    }
+    const chosen = Object.entries(info?.named_endpoints ?? {})
+      .map(([name, e]) => ({ name, params: (e.parameters ?? []).map((p) => p.parameter_name ?? "") }))
+      .find((e) => e.params.some((p) => /^prompt$/i.test(p)));
+    const names = chosen?.params ?? ["prompt", "width", "height", "randomize_seed"];
+    const payload: Record<string, unknown> = {};
+    for (const name of names) {
+      if (/^prompt$/i.test(name)) payload[name] = prompt;
+      else if (/^width$/i.test(name)) payload[name] = size.width;
+      else if (/^height$/i.test(name)) payload[name] = size.height;
+      else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
+    }
+    console.log(`[huggingface] image de départ : ${spaceId} ${chosen?.name ?? "/infer"} ${size.width}x${size.height}`);
+
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new ProviderError(`Pas d'image de départ après ${IMAGE_TIMEOUT_MS / 1000} s (Space ${spaceId} saturé ou quota GPU épuisé).`, PROVIDER)),
+        IMAGE_TIMEOUT_MS,
+      );
+    });
+    const result = (await Promise.race([client.predict(chosen?.name ?? "/infer", payload), timeout])) as { data?: unknown[] };
+    const url = (result.data ?? []).map(extractUrl).find(Boolean);
+    if (!url) throw new ProviderError("Le Space d'images n'a renvoyé aucune image", PROVIDER);
+    const res = await fetch(url);
+    if (!res.ok) throw new ProviderError(`Image de départ illisible (${res.status})`, PROVIDER);
+    return await res.blob();
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    throw toProviderError(err);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function extractUrl(value: unknown): string | undefined {
@@ -197,7 +255,15 @@ export class HuggingFaceProvider implements VideoProvider {
         console.warn("[huggingface] description de l'API illisible, repli sur l'endpoint par défaut :", toMessage(err));
       }
 
-      const { endpoint, payload } = buildCall(info, enhancePrompt(prompt, aspect), duration, extraParams(), ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT]);
+      const size = ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT];
+      const fullPrompt = enhancePrompt(prompt, aspect);
+      const began = Date.now();
+      const { endpoint, payload, imageParam } = buildCall(info, fullPrompt, duration, extraParams(), size);
+      if (imageParam) {
+        payload[imageParam] = handle_file(await createStartImage(fullPrompt, size, token));
+      }
+      // L'image de départ a pris du temps : le reste du délai va à la vidéo.
+      const videoTimeoutMs = Math.max(30_000, this.timeoutMs - (Date.now() - began));
       console.log(
         `[huggingface] ${spaceId} ${endpoint} paramètres :`,
         Object.entries(payload)
@@ -248,7 +314,7 @@ export class HuggingFaceProvider implements VideoProvider {
               PROVIDER,
             ),
           );
-        }, this.timeoutMs);
+        }, videoTimeoutMs);
       });
 
       const data = await Promise.race([consume, timeout]);
