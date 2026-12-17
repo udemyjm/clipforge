@@ -17,6 +17,17 @@ function userMessage(err: unknown): string {
   return message.slice(0, 500);
 }
 
+/** Durée en secondes lue dans l'atome « mvhd » d'un MP4, ou null si introuvable. */
+function mp4DurationS(bytes: Uint8Array): number | null {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const at = buf.indexOf("mvhd");
+  if (at < 0 || at + 32 > buf.length) return null;
+  const version = buf[at + 4];
+  const timescale = version === 1 ? buf.readUInt32BE(at + 24) : buf.readUInt32BE(at + 16);
+  const duration = version === 1 ? Number(buf.readBigUInt64BE(at + 28)) : buf.readUInt32BE(at + 20);
+  return timescale > 0 ? duration / timescale : null;
+}
+
 /** Exécuté en arrière-plan via after(). Utilise le service role : pas de session utilisateur ici. */
 export async function processJob(job: JobInput) {
   const admin = createAdminClient();
@@ -37,6 +48,9 @@ export async function processJob(job: JobInput) {
       throw new ProviderError(`Téléchargement de la vidéo impossible (${res.status})`, "download");
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
+    // Durée réelle du fichier : sert à repérer un Space qui ne respecte pas la durée demandée.
+    const real = mp4DurationS(bytes);
+    console.log(`[job ${job.id}] durée demandée ${job.duration_s} s, vidéo obtenue ${real === null ? "?" : real.toFixed(2)} s`);
 
     const path = `${job.user_id}/${job.id}.mp4`;
     const { error: uploadError } = await admin.storage

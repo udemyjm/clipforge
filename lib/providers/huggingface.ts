@@ -2,6 +2,7 @@ import { Client, handle_file } from "@gradio/client";
 import { ProviderError, QuotaExceededError } from "./errors";
 import type { VideoProvider } from "./types";
 import { ASPECTS, DEFAULT_ASPECT, MAX_DURATION_S, type Aspect } from "../formats";
+import { toEnglishScene } from "./scene";
 
 const PROVIDER = "huggingface";
 const MIN_DURATION_S = 0.5;
@@ -89,7 +90,7 @@ function extraParams(): Record<string, unknown> {
 // On complète le prompt sans toucher à ce que l'utilisateur a écrit (le job garde son texte d'origine).
 const FRAMING: Record<Aspect, string> = {
   "16:9": "the whole subject fully visible in frame",
-  "9:16": "vertical framing, medium-wide shot, the whole subject fully visible from head to toe, centered in frame",
+  "9:16": "vertical framing, medium-wide shot, the whole subject fully visible, centered in frame",
   "1:1": "centered composition, the whole subject fully visible in frame",
   "4:3": "the whole subject fully visible in frame",
 };
@@ -100,6 +101,11 @@ const NEGATIVE =
 
 function enhancePrompt(prompt: string, aspect: Aspect): string {
   return `${prompt.trim().replace(/[.\s]+$/, "")}. ${FRAMING[aspect]}, ${STYLE}`;
+}
+
+/** Prompt de l'image de départ : une photo nette du sujet (pas de mots de mouvement). */
+function imagePrompt(scene: string, aspect: Aspect): string {
+  return `${scene.trim().replace(/[.\s]+$/, "")}. ${FRAMING[aspect]}, realistic photo, sharp details`;
 }
 
 /** Wan attend 4k + 1 images. */
@@ -192,7 +198,9 @@ async function createStartImage(prompt: string, size: { width: number; height: n
       else if (/^height$/i.test(name)) payload[name] = size.height;
       else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
     }
-    console.log(`[huggingface] image de départ : ${spaceId} ${chosen?.name ?? "/infer"} ${size.width}x${size.height}`);
+    console.log(
+      `[huggingface] image de départ : ${spaceId} ${chosen?.name ?? "/infer"} ${size.width}x${size.height} « ${prompt} »`,
+    );
 
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(
@@ -258,11 +266,14 @@ export class HuggingFaceProvider implements VideoProvider {
       }
 
       const size = ASPECTS[aspect] ?? ASPECTS[DEFAULT_ASPECT];
-      const fullPrompt = enhancePrompt(prompt, aspect);
       const began = Date.now();
+      // Texte réécrit en scène anglaise (les modèles comprennent mal le français).
+      const scene = await toEnglishScene(prompt);
+      const fullPrompt = enhancePrompt(scene, aspect);
+      console.log(`[huggingface] scène : « ${scene} »`);
       const { endpoint, payload, imageParam } = buildCall(info, fullPrompt, duration, extraParams(), size);
       if (imageParam) {
-        payload[imageParam] = handle_file(await createStartImage(fullPrompt, size, token));
+        payload[imageParam] = handle_file(await createStartImage(imagePrompt(scene, aspect), size, token));
       }
       // L'image de départ a pris du temps : le reste du délai va à la vidéo.
       const videoTimeoutMs = Math.max(30_000, this.timeoutMs - (Date.now() - began));
