@@ -8,6 +8,7 @@ const TIMEOUT_MS = 8000;
 const INSTRUCTION =
   "Rewrite the user's idea as ONE English sentence (max 40 words) describing a single visual scene for an AI " +
   "image and video generator: the subject, what it is doing (clear motion), the setting, the light. " +
+  "The camera follows the subject so that it stays centered and fully in frame (never leaving the frame). " +
   "Keep the user's meaning exactly, add nothing unrelated, no quotes, no preamble. Output only the sentence.\n\nIdea: ";
 
 const cache = new Map<string, string>();

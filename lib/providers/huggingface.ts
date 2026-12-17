@@ -89,10 +89,10 @@ function extraParams(): Record<string, unknown> {
 // LTX Video comprend surtout l'anglais et suit mieux des descriptions de scène complètes.
 // On complète le prompt sans toucher à ce que l'utilisateur a écrit (le job garde son texte d'origine).
 const FRAMING: Record<Aspect, string> = {
-  "16:9": "the whole subject fully visible in frame",
-  "9:16": "vertical framing, medium-wide shot, the whole subject fully visible, centered in frame",
-  "1:1": "centered composition, the whole subject fully visible in frame",
-  "4:3": "the whole subject fully visible in frame",
+  "16:9": "camera tracking the subject, the whole subject fully visible and centered in frame",
+  "9:16": "vertical framing, medium-wide shot, camera tracking the subject, the whole subject fully visible and centered in frame",
+  "1:1": "centered composition, camera tracking the subject, the whole subject fully visible in frame",
+  "4:3": "camera tracking the subject, the whole subject fully visible and centered in frame",
 };
 const STYLE = "natural smooth motion, sharp details, realistic, high quality";
 const NEGATIVE =
@@ -151,7 +151,8 @@ function buildCall(
   const payload: Record<string, unknown> = {};
   for (const name of chosen.params) {
     if (/^prompt$/i.test(name)) payload[name] = prompt;
-    else if (/duration/i.test(name)) payload[name] = durationS;
+    // LTX arrondit le nombre d'images vers le bas (3 s demandées = 2,97 s, affiché « 0:02 ») : petite marge.
+    else if (/duration/i.test(name)) payload[name] = /_ui$/i.test(name) ? Math.min(8.5, durationS + 0.3) : durationS;
     else if (/^(num_)?frames?$/i.test(name)) payload[name] = framesFor(durationS);
     else if (/randomi[sz]e.*seed/i.test(name)) payload[name] = true;
     else if (/^negative/i.test(name)) payload[name] = NEGATIVE;
@@ -172,7 +173,7 @@ function buildCall(
  * Crée l'image de départ d'une vidéo à partir du texte (Space texte vers image).
  * Sans elle, un Space image vers vidéo anime une image vide et la vidéo reste grise.
  */
-async function createStartImage(prompt: string, size: { width: number; height: number }, token: string): Promise<Blob> {
+async function createStartImage(prompt: string, size: { width: number; height: number }, token: string): Promise<string> {
   const spaceId = process.env.HF_IMAGE_SPACE_ID?.trim() || DEFAULT_IMAGE_SPACE;
   const hfToken = token as `hf_${string}`;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -211,9 +212,9 @@ async function createStartImage(prompt: string, size: { width: number; height: n
     const result = (await Promise.race([client.predict(chosen?.name ?? "/infer", payload), timeout])) as { data?: unknown[] };
     const url = (result.data ?? []).map(extractUrl).find(Boolean);
     if (!url) throw new ProviderError("Le Space d'images n'a renvoyé aucune image", PROVIDER);
-    const res = await fetch(url);
-    if (!res.ok) throw new ProviderError(`Image de départ illisible (${res.status})`, PROVIDER);
-    return await res.blob();
+    // On transmet l'adresse de l'image : le Space vidéo la télécharge lui-même. Envoyer le fichier depuis
+    // Vercel (upload) laissait le Space Wan sans aucune réponse pendant 110 s.
+    return url;
   } catch (err) {
     if (err instanceof ProviderError) throw err;
     throw toProviderError(err);
@@ -249,6 +250,7 @@ export class HuggingFaceProvider implements VideoProvider {
 
     const duration = Math.min(MAX_DURATION_S, Math.max(MIN_DURATION_S, durationS));
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let beat: ReturnType<typeof setInterval> | undefined;
 
     try {
       // Le nom de l'option dépend de la version de @gradio/client : `hf_token` (1.x) ou `token`.
@@ -287,6 +289,11 @@ export class HuggingFaceProvider implements VideoProvider {
       const job = client.submit(endpoint, payload) as unknown as SubmitJob;
       const startedAt = Date.now();
       let lastKey = "";
+      // Sans message du Space, on le sait au moins dans les logs.
+      beat = setInterval(
+        () => console.log(`[huggingface] ${spaceId} : toujours rien après ${Math.round((Date.now() - startedAt) / 1000)} s`),
+        20_000,
+      );
 
       const consume = (async (): Promise<unknown[]> => {
         const iterator = (job as AsyncIterable<GradioMessage>)[Symbol.asyncIterator]();
@@ -346,6 +353,7 @@ export class HuggingFaceProvider implements VideoProvider {
       throw toProviderError(err);
     } finally {
       if (timer) clearTimeout(timer);
+      if (beat) clearInterval(beat);
     }
   }
 }
