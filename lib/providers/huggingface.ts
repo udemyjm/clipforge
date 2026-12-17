@@ -171,7 +171,9 @@ async function createStartImage(prompt: string, size: { width: number; height: n
   const hfToken = token as `hf_${string}`;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const client = await Client.connect(spaceId, { hf_token: hfToken, token: hfToken });
+    // Passées via une variable : le nom de l'option dépend de la version de @gradio/client.
+    const options = { hf_token: hfToken, token: hfToken };
+    const client = await Client.connect(spaceId, options);
     let info: ApiShape | undefined;
     try {
       const viewApi = (client as unknown as { view_api?: () => Promise<unknown> }).view_api;
